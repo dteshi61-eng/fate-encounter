@@ -60,32 +60,37 @@ body.remote #cv,body.remote header,body.remote footer,body.remote #qrp{display:n
 <script>
 {
 const cv = document.getElementById('cv'), cx = cv.getContext('2d');
-const st = document.getElementById('st'), go = document.getElementById('go'), re = document.getElementById('re');
-const TAU = Math.PI * 2, R = 12, PH = 45, ERRH = 30, VF = 0.35, LAT = 1.1, HL = 96, LIMIT = 60 * 180;   // 出会える時間は約3分
+const go = document.getElementById('go'), re = document.getElementById('re');
+const TAU = Math.PI * 2, R = 12, PH = 45, ERRH = 30, VF = 0.35, LAT = 1.1, HL = 96, LIMIT = 60 * 180;   // 出会える時間は、ひとりにつき約3分
 // 螺鈿：線はみな同じ貝でできていて、光の当たる角度で色が移ろう（銀白 → 桃 → 薄紫 → 水色 → 青緑 → 淡い金 → 銀白）
 const pal = [[226, 232, 244], [255, 186, 214], [204, 184, 255], [156, 232, 236], [84, 182, 204], [246, 222, 168], [226, 232, 244]];
 const LX = -0.48, LY = 0.6, LZ = 0.64, HN = Math.hypot(LX, LY, LZ + 1), HX = LX / HN, HY = LY / HN, HZ = (LZ + 1) / HN;
 const SEEK = [-0.03, -0.02, -0.01, 0, 0.01, 0.02, 0.03], MATE = [-0.006, -0.003, 0, 0.003, 0.006], SHY = [-0.03, 0, 0.03];
-let W = 0, H = 0, D = 1, CX = 0, CY = 0, RS = 1, A = [], op = null, sk = null, ties = [], sparks = [], glows = [], memo = [];
-let frame = 0, t0 = 0, bound = false, lost = false, ptr = null, running = true, msgUntil = 0, V = 0, aura = 0;   // V：見ている経度（あなたの線を追いかけて球が回る）
+let W = 0, H = 0, D = 1, CX = 0, CY = 0, RS = 1, A = [], humans = [], ties = [], sparks = [], glows = [];
+let frame = 0, running = true, V = 0, op = null, me = null;   // op：この画面でマウスが動かす線、me：その人。V：見ている経度
+const resetHooks = [];
 const IMG = new Float32Array(PH * 2);
 const wrap = d => d - TAU * Math.round(d / TAU);
+const clamp01 = v => Math.max(0, Math.min(1, v));
 
 // 球の上の位置（経度 L・緯度 P）を画面へ。z > 0 が手前側
 const proj = (L, P) => [CX + RS * Math.cos(P) * Math.sin(L - V), CY - RS * Math.sin(P), Math.cos(P) * Math.cos(L - V)];
 // 二点のずれを、球面上の接平面でのピクセルで
 const off = (L1, P1, L2, P2) => [wrap(L2 - L1) * RS * Math.cos((P1 + P2) / 2), (P2 - P1) * RS];
 
-// 球の上のその場所が、いまどんな色に光るか（どの線でも同じ）。光源に向いた面ほど明るく、照り返しは白く輝く
-const nacre = (L, P, a) => {
+// 球の上のその場所が、いまどんな色に光るか。光源に向いた面ほど明るく、照り返しは白く輝く。
+// lum は貝の磨かれ具合：世界モデルが未熟な線はくすみ、学んで予測が当たるほど照りが出る
+const nacre = (L, P, a, lum) => {
   const c = Math.cos(P), nx = c * Math.sin(L - V), ny = Math.sin(P), nz = c * Math.cos(L - V);
   const d = nx * HX + ny * HY + nz * HZ, f = Math.max(0, d);
   let u = ((d * 2.4 + P * 0.8 + frame * 0.0015) % 1 + 1) % 1 * (pal.length - 1);
   const i = Math.min(pal.length - 2, Math.floor(u)), t = u - i, p = pal[i], q = pal[i + 1];
-  const br = 0.45 + 0.55 * f, sp = Math.pow(f, 24) * 0.9;
-  const ch = k => Math.min(255, (p[k] + (q[k] - p[k]) * t) * br + 255 * sp) | 0;
+  const dull = 0.8 * (1 - lum), br = (0.45 + 0.55 * f) * (0.4 + 0.6 * lum), sp = Math.pow(f, 24) * 0.9 * lum;
+  const ch = k => Math.min(255, ((p[k] + (q[k] - p[k]) * t) * (1 - dull) + 92 * dull) * br + 255 * sp) | 0;
   return `rgba(${ch(0)},${ch(1)},${ch(2)},${a})`;
 };
+// 予測のずれが 0.2 から 0.006 へ縮むにつれて、0 から 1 へ（対数で）。最初の一分で照りが出て、三分かけて磨き上がる
+const shine = g => clamp01(Math.log(0.2 / Math.max(g.err, 1e-4)) / Math.log(0.2 / 0.006));
 
 function size() {
   D = Math.min(window.devicePixelRatio || 1, 2); W = window.innerWidth; H = window.innerHeight;
@@ -94,13 +99,14 @@ function size() {
   CX = W / 2; CY = H / 2; RS = Math.min(W * 0.44, H * 0.42);   // 文字がないので、球は画面のまん中に
 }
 
-const n = () => (Math.random() - 0.5) * 0.3;
+const n = () => (Math.random() - 0.5) * 0.5;
 function mk(L, P) {
-  const dir = Math.random() < 0.5 ? 0 : Math.PI, a = dir + n(), s = 1.9 + Math.random() * 1.2;
+  const dir = Math.random() < 0.5 ? 0 : Math.PI, a = dir + (Math.random() - 0.5) * 0.3, s = 1.9 + Math.random() * 1.2;
   const vx = Math.cos(a) * s, vy = Math.sin(a) * s * VF;
   return { L, P, pL: L, pP: P, h: new Float32Array(HL * 2), hi: 0, hn: 0, a, dir, dev: a - dir, s, vx, vy, v1x: vx, v1y: vy, v2x: vx, v2y: vy, k: Math.random() * TAU,
-    f1: 0.006 + Math.random() * 0.01, f2: 0.017 + Math.random() * 0.02, mate: null, tie: null, align: 0, hit: 0, plan: 0, err: 1,
-    // 世界モデル：他の線の「いまの速度・ひとつ前の速度」から次の速度を予測する。最初は「まっすぐ進むだろう」という素朴な見立て
+    f1: 0.006 + Math.random() * 0.01, f2: 0.017 + Math.random() * 0.02, mate: null, tie: null, hit: 0, plan: 0, eager: 1,
+    human: null, seek: false, memo: [], rerr: 1, err: 0.3,
+    // 世界モデル：他の線の「いまの速度・ひとつ前の速度」から次の速度を予測する。最初は見当違いな見立てから始まる
     M: [1 + n(), n(), n(), n(), n(), 1 + n(), n(), n()] };
 }
 
@@ -116,14 +122,15 @@ function imagine(M, o, h) {
   }
 }
 
-// 見たものから学ぶ（正規化LMS）：ほかの線をひとつ眺め、予測と実際のずれで世界モデルを直す
+// 見たものから学ぶ（正規化LMS）：ほかの線をひとつ眺め、予測と実際のずれで世界モデルを直す。ずれの大きさも覚えておく
 function learn(g) {
   const o = A[Math.random() * A.length | 0]; if (o === g || o.tie) return;
   const M = g.M, x0 = o.v1x, x1 = o.v1y, x2 = o.v2x, x3 = o.v2y;
   const e0 = o.vx - (M[0] * x0 + M[1] * x1 + M[2] * x2 + M[3] * x3), e1 = o.vy - (M[4] * x0 + M[5] * x1 + M[6] * x2 + M[7] * x3);
-  const r = 0.05 / (x0 * x0 + x1 * x1 + x2 * x2 + x3 * x3 + 0.1);
+  const r = 0.012 / (x0 * x0 + x1 * x1 + x2 * x2 + x3 * x3 + 0.1);
   M[0] += r * e0 * x0; M[1] += r * e0 * x1; M[2] += r * e0 * x2; M[3] += r * e0 * x3;
   M[4] += r * e1 * x0; M[5] += r * e1 * x1; M[6] += r * e1 * x2; M[7] += r * e1 * x3;
+  g.err = g.err * 0.995 + 0.005 * Math.hypot(e0, e1) / (Math.hypot(o.vx, o.vy) + 0.3);
 }
 
 // 想像の中で舵の切り方をいくつか試し、目当ての線に最も近づける（near）／最も離れられる（!near）ものを選ぶ
@@ -143,101 +150,139 @@ function plan(g, o, cands, h, near) {
   return [best, bs];
 }
 
-function reset() {
-  size(); V = 0;
-  const cnt = 2 * Math.round(Math.min(130, Math.max(60, RS * RS / 900)) / 2);   // すべての線に相手がいるので偶数本
-  A = []; for (let i = 0; i < cnt; i++) A.push(mk(Math.random() * TAU, (Math.random() * 2 - 1) * LAT));
-  op = A[0]; op.L = op.pL = 0; op.P = op.pP = 0;
-  sk = A[1]; sk.L = sk.pL = Math.PI * (0.7 + 0.6 * Math.random()); sk.P = sk.pP = (Math.random() - 0.5) * 0.8;
-  // すべての線に、互いを探し合う相手がいる。組の決まり方も、どれくらい熱心に探すかも、組ごとにばらばら
-  const rest = A.slice(2).sort(() => Math.random() - 0.5);
-  for (let j = 0; j + 1 < rest.length; j += 2) {
-    const a = rest[j], b = rest[j + 1], e = 0.25 + Math.random() * 1.0;
-    a.mate = b; b.mate = a; a.eager = b.eager = e;
-  }
-  ties = []; sparks = []; glows = []; memo = []; bound = false; lost = false; aura = 0; frame = 0; t0 = performance.now(); msgUntil = 0;
-  st.textContent = 'ぶつかっても、運命でなければ結ばれない。'; st.classList.remove('on');
+// ---- 人の線 ----
+// 人がひとり来るたびに、まだ誰とも結ばれていない線を一本、その人の体にする。
+// その線のもとの相手は、世界モデルでその人を探す線になる。ほかに相手のいない人がいれば、人どうしを運命の相手にする
+const waiting = h => !h.lost && !h.line.tie && h.line.mate && !h.line.mate.human && (h.conn || h.used && frame - h.ptrF < 600);
+function attach(line, conn) {
+  const h = { line, conn, ptr: null, ptrF: -1e9, join: frame, lost: false, read: 0, aura: 0, used: !!conn, miss: -1e9 };
+  line.human = h; line.seek = false; humans.push(h);
+  const w = humans.find(x => x !== h && waiting(x));
+  if (w) {
+    const xa = w.line.mate, b = line.mate;
+    w.line.mate = line; line.mate = w.line;
+    xa.seek = false; b.seek = false;
+    if (xa !== b) { xa.mate = b; b.mate = xa; xa.eager = b.eager = 0.25 + Math.random(); }
+  } else if (line.mate) line.mate.seek = true;
+  return h;
+}
+function joinHuman(conn) {
+  const free = A.filter(g => !g.human && !g.tie && !g.seek && g.mate && !g.mate.human && !g.mate.tie && !g.mate.seek);
+  if (!free.length) return null;
+  return attach(free[Math.random() * free.length | 0], conn);
+}
+function leaveHuman(h) {
+  if (!h) return;
+  humans = humans.filter(x => x !== h);
+  const g = h.line, m = g.mate; g.human = null;
+  if (g.tie || !m) return;
+  if (m.human) g.seek = true;        // 去った人の線は、世界モデルで残った人を探し続ける
+  else m.seek = false;
 }
 
-// 接平面でのずれ (dx, dy) の方へ向きを変える。縦にはゆっくりしか進めないので、その分を見込む
+function reset() {
+  size(); V = 0;
+  const cnt = 2 * Math.round(Math.min(130, Math.max(60, RS * RS / 900)) / 2);
+  A = []; for (let i = 0; i < cnt; i++) A.push(mk(Math.random() * TAU, (Math.random() * 2 - 1) * LAT));
+  // すべての線に、互いを探し合う相手がいる。組の決まり方も、どれくらい熱心に探すかも、組ごとにばらばら
+  const sh = A.slice().sort(() => Math.random() - 0.5);
+  for (let j = 0; j + 1 < sh.length; j += 2) { const a = sh[j], b = sh[j + 1], e = 0.25 + Math.random(); a.mate = b; b.mate = a; a.eager = b.eager = e; }
+  ties = []; sparks = []; glows = []; humans = []; frame = 0;
+  op = A[0]; op.L = op.pL = 0; op.P = op.pP = 0;
+  op.mate.L = op.mate.pL = Math.PI * (0.7 + 0.6 * Math.random());
+  me = attach(op, null);
+  for (const f of resetHooks) f();
+}
+
+// 接平面でのずれ (dx, dy) の方へ向きを変える。人の線は自由に、ほかの線は縦にゆっくりしか進めない
 const turnTo = (g, dx, dy, r) => {
-  let d = Math.atan2(g === op ? dy : dy / VF, dx) - g.a; d = Math.atan2(Math.sin(d), Math.cos(d));
+  let d = Math.atan2(g.human ? dy : dy / VF, dx) - g.a; d = Math.atan2(Math.sin(d), Math.cos(d));
   g.a += Math.max(-r, Math.min(r, d));
 };
+// 結ばれた二本のうち、どちらが先を行くか（人の線が先、そうでなければ先に生まれた方）
+const leads = (g, o) => (g.human && !o.human) || (!(o.human && !g.human) && A.indexOf(g) < A.indexOf(o));
 
-function tie(a, b, mine) {
+function tie(a, b) {
   a.tie = b; b.tie = a; ties.push([a, b]);
   // 青い光は球の上の場所に灯り、球が回ればいっしょに回る
-  glows.push({ L: a.L + wrap(b.L - a.L) / 2, P: (a.P + b.P) / 2, t: frame, big: mine });
-  if (mine) {
-    bound = true;
-    st.textContent = `結ばれた。${Math.round((performance.now() - t0) / 1000)}秒かかった。`; st.classList.add('on');
-  }
+  glows.push({ L: a.L + wrap(b.L - a.L) / 2, P: (a.P + b.P) / 2, t: frame, big: !!(a.human || b.human) });
 }
 
 function step() {
   frame++;
-  const now = performance.now();
-  if (ptr && now - ptr.t > 4000) ptr = null;
+  for (const h of humans) if (h.ptr && frame - h.ptrF > 240) h.ptr = null;
   for (const g of A) learn(g);
   for (let idx = 0; idx < A.length; idx++) {
     const g = A[idx];
     g.pL = g.L; g.pP = g.P; g.v2x = g.v1x; g.v2y = g.v1y; g.v1x = g.vx; g.v1y = g.vy;
-    if (g.tie && g !== op && (g.tie === op || idx > A.indexOf(g.tie))) {
+    if (g.tie && !leads(g, g.tie)) {
       // 結ばれた線は、相手に寄り添って撚り合わさる
       const l = g.tie, o = 5 * Math.sin(frame * 0.06 + g.k) / RS;
       g.L += wrap(l.L - Math.cos(l.a) * 4 / RS - g.L) * 0.25; g.P += (l.P + o - g.P) * 0.25;
       g.a = l.a; g.vx = l.vx; g.vy = l.vy; continue;
     }
     let s = g.s;
-    if (g === op && ptr) {
-      const [dx, dy] = off(g.L, g.P, ptr.L === null ? g.L + ptr.side * 0.9 : ptr.L, ptr.P);
+    const hp = g.human && g.human.ptr;
+    if (hp) {
+      const [dx, dy] = off(g.L, g.P, hp.L === null ? g.L + hp.side * 0.9 : hp.L, hp.P);
       turnTo(g, dx, dy, 0.12);
       s = Math.min(4.6, Math.hypot(dx, dy) / 5 + 0.8);
       g.dir = Math.cos(g.a) >= 0 ? 0 : Math.PI; g.dev = Math.atan2(Math.sin(g.a - g.dir), Math.cos(g.a - g.dir));
     } else {
       // 球のまわりを回る：東回り・西回りの向きから、少しだけ上下にゆらぐ
       g.dev += (Math.sin(frame * g.f1 + g.k) * 0.03 + Math.sin(frame * g.f2 + g.k * 2) * 0.02) * 0.6 - g.dev * 0.02;
-      if (g === sk && !bound && !lost) {
-        if ((frame + idx) % 6 === 0) g.plan = plan(g, op, SEEK, PH, true)[0];   // あなたの先を想像して向かう
+      const m = g.mate;
+      if (g.seek && !g.tie && m && m.human && !m.human.lost) {
+        if ((frame + idx) % 6 === 0) g.plan = plan(g, m, SEEK, PH, true)[0];   // その人の先を想像して向かう
         g.dev += g.plan;
-      } else if (g.mate && !g.tie) {
-        if ((frame + idx) % 12 === 0) g.plan = plan(g, g.mate, MATE, PH, true)[0] * g.eager;
+      } else if (m && !g.tie && !g.human && !m.human) {
+        if ((frame + idx) % 12 === 0) g.plan = plan(g, m, MATE, PH, true)[0] * g.eager;
         g.dev += g.plan;
       } else {
         if ((frame + idx) % 10 === 0) {
-          // ほかの線も、近くの線の先を想像して、ぶつかりそうなら少しよける
+          // 相手を探していない線は、近くの線の先を想像して、ぶつかりそうなら少しよける
           let o = null, dm = 4900;
           for (const q of A) { if (q === g) continue; const [dx, dy] = off(g.L, g.P, q.L, q.P), d = dx * dx + dy * dy; if (d < dm) { dm = d; o = q; } }
           g.plan = 0;
-          if (o) { const [c, m] = plan(g, o, SHY, 25, false); if (m < 40) g.plan = c; }
+          if (o) { const [c, mm] = plan(g, o, SHY, 25, false); if (mm < 40) g.plan = c; }
         }
         if ((frame + idx) % 10 < 9) g.dev += g.plan * 0.5;
       }
       if (Math.abs(g.P) > LAT) g.dev += (g.dir ? 1 : -1) * Math.sign(g.P) * 0.05;
       g.dev = Math.max(-0.6, Math.min(0.6, g.dev)); g.a = g.dir + g.dev;
     }
-    if (g === op && Math.abs(g.P) > LAT) turnTo(g, 0, -g.P, 0.05);
-    g.vx = Math.cos(g.a) * s; g.vy = Math.sin(g.a) * s * (g === op ? 1 : VF);   // あなたの線だけは自由に動ける
+    if (hp && Math.abs(g.P) > LAT) turnTo(g, 0, -g.P, 0.05);
+    g.vx = Math.cos(g.a) * s; g.vy = Math.sin(g.a) * s * (g.human ? 1 : VF);   // 人の線だけは自由に動ける
     g.L = wrap(g.L + g.vx / (RS * Math.max(0.2, Math.cos(g.P)))); g.P = Math.max(-1.35, Math.min(1.35, g.P + g.vy / RS));
   }
   if (frame % 2 === 0) for (const g of A) { g.h[2 * g.hi] = g.L; g.h[2 * g.hi + 1] = g.P; g.hi = (g.hi + 1) % HL; if (g.hn < HL) g.hn++; }
-  // あなたの線が球の縁へ回り込みそうになったら、視点が追いかける
-  const dv = wrap(op.L - V); if (Math.abs(dv) > 0.45) V = wrap(V + (dv - Math.sign(dv) * 0.45) * 0.2);
-  if (!bound) {
-    // 探している線の世界モデルは、あなたをどれだけ捉えているか（30歩先の予測のずれ）
-    imagine(sk.M, op, ERRH); memo.push([frame + ERRH, IMG[2 * ERRH - 2], IMG[2 * ERRH - 1], ERRH * Math.max(1.5, Math.hypot(op.vx, op.vy))]);
-    while (memo.length && memo[0][0] <= frame) {
-      const q = memo.shift(), [dx, dy] = off(op.L, op.P, q[1], q[2]);
-      sk.err = sk.err * 0.95 + 0.05 * Math.hypot(dx, dy) / q[3];
+
+  // 視点：この画面でマウスを動かしている人がいればその線を、携帯の人がひとりならその線を追いかける。それ以外はゆっくり回る
+  const phones = humans.filter(h => h.conn);
+  const follow = me && me.ptr ? op : phones.length === 1 ? phones[0].line : null;
+  if (follow) { const dv = wrap(follow.L - V); if (Math.abs(dv) > 0.45) V = wrap(V + (dv - Math.sign(dv) * 0.45) * 0.2); }
+  else V = wrap(V + 0.0015);
+
+  for (const h of humans) {
+    const g = h.line, m = g.mate;
+    if (g.tie || h.lost || !m) { h.aura *= 0.97; continue; }
+    // 相手の世界モデルは、この人をどれだけ捉えているか（30歩先の予測のずれ）
+    if (!m.human) {
+      imagine(m.M, g, ERRH); m.memo.push([frame + ERRH, IMG[2 * ERRH - 2], IMG[2 * ERRH - 1], ERRH * Math.max(1.5, Math.hypot(g.vx, g.vy))]);
+      while (m.memo.length && m.memo[0][0] <= frame) { const q = m.memo.shift(), [dx, dy] = off(g.L, g.P, q[1], q[2]); m.rerr = m.rerr * 0.95 + 0.05 * Math.hypot(dx, dy) / q[3]; }
     }
-    // あなたの線は、探している線と出会うはずの場所へ向かっていたか（約1秒の平均）
-    const [ex, ey] = off(op.L, op.P, sk.L, sk.P), v = Math.hypot(op.vx, op.vy) || 1;
-    const tt = Math.min(PH, Math.hypot(ex, ey) / (v + Math.hypot(sk.vx, sk.vy) + 0.1));
-    const [dx, dy] = off(op.L, op.P, sk.L + sk.vx * tt / (RS * Math.cos(sk.P)), sk.P + sk.vy * tt / RS), d = Math.hypot(dx, dy) || 1;
-    const c = ptr ? (op.vx * dx + op.vy * dy) / (d * v) : 0;
-    op.align = op.align * 0.97 + c * 0.03;
+    // この人は、相手と出会うはずの場所へ向かっていたか（約1秒の平均）
+    const [ex, ey] = off(g.L, g.P, m.L, m.P), v = Math.hypot(g.vx, g.vy) || 1, dist = Math.hypot(ex, ey);
+    const tt = Math.min(PH, dist / (v + Math.hypot(m.vx, m.vy) + 0.1));
+    const [dx, dy] = off(g.L, g.P, m.L + m.vx * tt / (RS * Math.cos(m.P)), m.P + m.vy * tt / RS), d = Math.hypot(dx, dy) || 1;
+    h.read = h.read * 0.97 + (h.ptr ? (g.vx * dx + g.vy * dy) / (d * v) : 0) * 0.03;
+    // 読まれている気配：相手（世界モデルの線なら、その予測の当たり具合／人なら、その人の読み）が自分を捉え、近づいているほど強い
+    const caught = m.human ? clamp01((m.human.read - 0.3) / 0.5) : clamp01((0.7 - m.rerr) / 0.4);
+    h.aura += (caught * Math.max(0, 1 - dist / (1.6 * RS)) - h.aura) * 0.02;
+    // 一期一会：時間内に結ばれなければ、縁はほどける
+    if (frame - h.join > LIMIT && (h.conn || h.used)) { h.lost = true; if (m.seek) m.seek = false; }
   }
+
   // ぶつかったとき：互いを読み合えていれば結ばれ、そうでなければすれ違う
   for (let i = 0; i < A.length; i++) {
     const a = A[i];
@@ -247,55 +292,51 @@ function step() {
       const [dx, dy] = off(a.L, a.P, b.L, b.P);
       if (dx * dx + dy * dy > R * R) continue;
       if (a.tie || b.tie) continue;
-      const pair = (a === op && b === sk) || (a === sk && b === op);
-      if (pair && !lost && op.align > 0.75 && sk.err < 0.35) { tie(op, sk, true); continue; }
-      if (a.mate === b) { tie(a, b, false); continue; }
+      if (a.mate === b) {
+        const ha = a.human, hb = b.human;
+        let ok;
+        if (!ha && !hb) ok = true;
+        else if (ha && hb) ok = !ha.lost && !hb.lost && ha.read > 0.6 && hb.read > 0.6;
+        else { const h = ha || hb, ai = ha ? b : a; ok = !h.lost && h.read > 0.75 && ai.rerr < 0.35; }
+        if (ok) { tie(a, b); continue; }
+      }
       if (frame - a.hit > 30 && frame - b.hit > 30) {
-        a.hit = b.hit = frame;
-        sparks.push({ L: a.L, P: a.P, t: frame });
-        if (pair && !bound && !lost) { st.textContent = 'いま、何かとすれ違った。'; msgUntil = now + 3500; }
+        a.hit = b.hit = frame; sparks.push({ L: a.L, P: a.P, t: frame });
+        if (a.mate === b) for (const h of [a.human, b.human]) if (h) h.miss = frame;
       }
     }
   }
-  if (msgUntil && now > msgUntil && !bound && !lost) { st.textContent = 'ぶつかっても、運命でなければ結ばれない。'; msgUntil = 0; }
-  // 一期一会：時間内に結ばれなければ、探していた線はあなたを追うのをやめる
-  if (!bound && !lost && frame > LIMIT) { lost = true; st.textContent = '縁は、ほどけた。'; msgUntil = 0; }
-  // 読まれている気配：探している線の世界モデルがあなたを捉え、しかも近づいているほど強い
-  let want = 0;
-  if (!bound && !lost) {
-    const [ex, ey] = off(op.L, op.P, sk.L, sk.P);
-    want = Math.max(0, Math.min(1, (0.7 - sk.err) / 0.4)) * Math.max(0, 1 - Math.hypot(ex, ey) / (1.6 * RS));
-  }
-  aura += (want - aura) * 0.02;
 }
 
 // 線の跡を、残しておいた道のりから毎回描き直す（球が回っても跡がついてくる）。古いところほど細く淡い
 function trails(back) {
   const C = 6;
   for (const g of A) {
-    const n = g.hn; if (n < 2) continue;
+    const nn = g.hn; if (nn < 2) continue;
+    const lum = shine(g);
     for (let c = 0; c < C; c++) {
-      const s0 = Math.floor(c * (n - 1) / C), s1 = Math.floor((c + 1) * (n - 1) / C);
-      const m = (g.hi - n + ((s0 + s1) >> 1) + HL) % HL, mL = g.h[2 * m], mP = g.h[2 * m + 1];
+      const s0 = Math.floor(c * (nn - 1) / C), s1 = Math.floor((c + 1) * (nn - 1) / C);
+      const m = (g.hi - nn + ((s0 + s1) >> 1) + HL) % HL, mL = g.h[2 * m], mP = g.h[2 * m + 1];
       const age = (c + 1) / C;
       cx.beginPath();
       let pen = false, px = 0, any = false;
       for (let i = s0; i <= s1; i++) {
-        const k = (g.hi - n + i + HL) % HL, [x, y, z] = proj(g.h[2 * k], g.h[2 * k + 1]);
+        const k = (g.hi - nn + i + HL) % HL, [x, y, z] = proj(g.h[2 * k], g.h[2 * k + 1]);
         const ok = back ? z < -0.02 : z > 0.02;
         if (ok && pen && Math.abs(x - px) < 60) { cx.lineTo(x, y); any = true; } else if (ok) { cx.moveTo(x, y); pen = true; } else pen = false;
         px = x;
       }
       if (!any) continue;
-      if (back) { cx.strokeStyle = nacre(mL, mP, 0.16 * age); cx.lineWidth = 1; cx.stroke(); continue; }
-      cx.strokeStyle = nacre(mL, mP, 0.18 * age); cx.lineWidth = 1 + 3 * age; cx.stroke();    // 貝の身の淡い光
-      cx.strokeStyle = nacre(mL, mP, 0.25 + 0.7 * age); cx.lineWidth = 0.6 + 0.8 * age; cx.stroke();   // 切り口の鋭い光
+      if (back) { cx.strokeStyle = nacre(mL, mP, 0.16 * age, lum); cx.lineWidth = 1; cx.stroke(); continue; }
+      cx.strokeStyle = nacre(mL, mP, (0.08 + 0.12 * lum) * age, lum); cx.lineWidth = 1 + 3 * age; cx.stroke();    // 貝の身の淡い光
+      cx.strokeStyle = nacre(mL, mP, 0.25 + 0.7 * age, lum); cx.lineWidth = 0.6 + 0.8 * age; cx.stroke();   // 切り口の鋭い光
     }
   }
 }
 
 function paint(heads) {
   if (!heads) return;
+  const aura = me ? me.aura : 0, lost = !!(me && me.lost);
   cx.clearRect(0, 0, W, H);
   cx.globalCompositeOperation = 'lighter';
   trails(true);   // 裏側を回る線は、半ば透けた球ごしにかすかに
@@ -308,14 +349,14 @@ function paint(heads) {
   const hl = cx.createRadialGradient(CX - RS * 0.42, CY - RS * 0.48, 0, CX - RS * 0.42, CY - RS * 0.48, RS * 0.42);
   hl.addColorStop(0, 'rgba(255,245,235,0.10)'); hl.addColorStop(1, 'rgba(255,245,235,0)');
   cx.fillStyle = hl; cx.beginPath(); cx.arc(CX, CY, RS, 0, TAU); cx.fill();
-  // 読まれている気配：球の内側がかすかに息づく（誰に読まれているかは分からない）
+  // この画面の人が読まれている気配：球の内側がかすかに息づく（誰に読まれているかは分からない）
   if (aura > 0.02) {
     const b = aura * (0.65 + 0.35 * Math.sin(frame * (0.05 + 0.07 * aura)));
     const au = cx.createRadialGradient(CX, CY, RS * 0.2, CX, CY, RS * 1.04);
     au.addColorStop(0, 'rgba(60,120,255,0)'); au.addColorStop(0.8, `rgba(70,140,255,${0.10 * b})`); au.addColorStop(1, `rgba(140,200,255,${0.22 * b})`);
     cx.fillStyle = au; cx.beginPath(); cx.arc(CX, CY, RS * 1.04, 0, TAU); cx.fill();
   }
-  // 縁がほどけたあとは、球の縁が灰色に沈む
+  // この画面の人の縁がほどけたあとは、球の縁が灰色に沈む
   cx.strokeStyle = lost ? 'rgba(140,140,150,0.35)' : `rgba(170,200,255,${0.1 + 0.25 * aura})`; cx.lineWidth = lost ? 2 : 1; cx.beginPath(); cx.arc(CX, CY, RS, 0, TAU); cx.stroke();
   trails(false);
   // 結ばれた瞬間の青い光と、その名残
@@ -339,7 +380,7 @@ function paint(heads) {
   }
   for (const g of A) {
     const [x, y, z] = proj(g.L, g.P); if (z < 0.02) continue;
-    cx.fillStyle = nacre(g.L, g.P, 0.95 * Math.pow(z, 0.5));
+    cx.fillStyle = nacre(g.L, g.P, 0.95 * Math.pow(z, 0.5), shine(g));
     cx.beginPath(); cx.arc(x, y, 1.7, 0, TAU); cx.fill();
   }
   sparks = sparks.filter(s => frame - s.t < 24);
@@ -358,17 +399,16 @@ function loop() {
   requestAnimationFrame(loop);
 }
 
-// 画面上の指の位置を、いま見えている側の経度・緯度に直す
-const at = e => { const r = cv.getBoundingClientRect(); aim(e.clientX - r.left, e.clientY - r.top); };
-const aim = (x, y) => {
+// 画面上の位置を、いま見えている側の経度・緯度に直す。球の縁から外側を指すと、その向きへ裏側まで回り込む
+const toPtr = (x, y) => {
   const sy = Math.max(-0.98, Math.min(0.98, (CY - y) / RS)), P = Math.asin(sy);
   const sx = (x - CX) / (RS * Math.cos(P));
-  // 球の縁から外側を指すと、あなたの線はそのまま裏側へ回り込む（一周できる）
-  ptr = { L: Math.abs(sx) > 0.92 ? null : V + Math.asin(sx), side: Math.sign(sx), P, t: performance.now() };
+  return { L: Math.abs(sx) > 0.92 ? null : V + Math.asin(sx), side: Math.sign(sx), P };
 };
+const at = e => { if (!me) return; const r = cv.getBoundingClientRect(); me.ptr = toPtr(e.clientX - r.left, e.clientY - r.top); me.ptrF = frame; me.used = true; };
 cv.addEventListener('pointermove', at);
 cv.addEventListener('pointerdown', at);
-cv.addEventListener('pointerleave', () => { ptr = null; });
+cv.addEventListener('pointerleave', () => { if (me) me.ptr = null; });
 re.addEventListener('click', () => { reset(); if (!running) still(); });
 go.addEventListener('click', () => { running = true; go.hidden = true; requestAnimationFrame(loop); });
 window.addEventListener('resize', () => { size(); if (!running) paint(true); });
@@ -403,30 +443,42 @@ function drawQR() {
 }
 rc.addEventListener('click', () => { qrp.hidden = !qrp.hidden; if (!qrp.hidden) drawQR(); });
 
-// 大きな画面の側：携帯から届く指の位置で、あなたの線を動かす
+// 大きな画面の側：携帯がつながるたびに、その人の線を一本用意し、指や傾きの位置でその線を動かす
 function display() {
-  const peer = new window.Peer(), conns = new Set();
+  const peer = new window.Peer(), who = new Map(), seen = new Map();
   // ?v=… をつけて開いた場合も、携帯に同じ版を開かせる
   peer.on('open', id => { link = location.origin + location.pathname + location.search + '#r=' + id; if (!qrp.hidden) drawQR(); });
+  const mark = () => rst.classList.toggle('on', who.size > 0);
+  resetHooks.push(() => { for (const c of who.keys()) who.set(c, joinHuman(c)); });   // はじめからやり直しても、つながっている人はそのまま新しい線に
   peer.on('connection', conn => {
-    conn.on('open', () => { conns.add(conn); rst.classList.add('on'); });
+    conn.on('open', () => { who.set(conn, joinHuman(conn)); seen.set(conn, Date.now()); mark(); });
     conn.on('data', d => {
+      seen.set(conn, Date.now());
       if (!d || typeof d !== 'object') return;
-      if (d.reset === true) { reset(); if (!running) still(); return; }
-      const s = d.steer; if (!s || typeof s !== 'object') return;
+      const h = who.get(conn);
+      if (d.reset === true) { leaveHuman(h); who.set(conn, joinHuman(conn)); return; }   // 携帯の「はじめから」は、その人だけやり直す
+      const s = d.steer; if (!h || !s || typeof s !== 'object') return;
       const x = num(s.x), y = num(s.y); if (x === null || y === null) return;
-      if (s.on === true) { aim(CX + x * RS, CY - y * RS); ptr.remote = conn.peer; } else if (ptr && ptr.remote === conn.peer) ptr = null;
+      if (s.on === true) { h.ptr = toPtr(CX + x * RS, CY - y * RS); h.ptrF = frame; } else h.ptr = null;
     });
-    conn.on('close', () => { conns.delete(conn); rst.classList.toggle('on', conns.size > 0); });
+    conn.on('close', () => { leaveHuman(who.get(conn)); who.delete(conn); seen.delete(conn); mark(); });
   });
   peer.on('disconnected', () => { try { peer.reconnect(); } catch (e) {} });
+  // 携帯を閉じても知らせが届かないことがあるので、6秒便りがなければ、その人は去ったものとする
   setInterval(() => {
-    if (!conns.size || !op) return;
-    // あなたの線が球のどこにいて、画面の上でどちらへ進んでいるか
-    const [x0, y0, z0] = proj(op.L, op.P), [x1, y1] = proj(op.L + op.vx / (RS * Math.cos(op.P)), op.P + op.vy / RS);
-    const r = v => Math.round(v * 1000) / 1000, hx = x1 - x0, hy = y0 - y1, hn = Math.hypot(hx, hy) || 1;
-    const f = { fate: { aura: r(aura), bound, lost }, me: { x: r((x0 - CX) / RS), y: r((CY - y0) / RS), z: r(z0), hx: r(hx / hn), hy: r(hy / hn) } };
-    for (const c of conns) { try { c.send(f); } catch (e) {} }
+    const now = Date.now();
+    for (const c of [...who.keys()]) if (now - (seen.get(c) || now) > 6000) { leaveHuman(who.get(c)); who.delete(c); seen.delete(c); try { c.close(); } catch (e) {} }
+    mark();
+  }, 1000);
+  setInterval(() => {
+    for (const [c, h] of who) {
+      if (!h || !c.open) continue;
+      // その人の線が球のどこにいて、画面の上でどちらへ進んでいるか
+      const g = h.line, [x0, y0, z0] = proj(g.L, g.P), [x1, y1] = proj(g.L + g.vx / (RS * Math.cos(g.P)), g.P + g.vy / RS);
+      const r = v => Math.round(v * 1000) / 1000, hx = x1 - x0, hy = y0 - y1, hn = Math.hypot(hx, hy) || 1;
+      const f = { fate: { aura: r(h.aura), bound: !!g.tie, lost: h.lost, miss: frame - h.miss < 20 }, me: { x: r((x0 - CX) / RS), y: r((CY - y0) / RS), z: r(z0), hx: r(hx / hn), hy: r(hy / hn) } };
+      try { c.send(f); } catch (e) {}
+    }
   }, 50);
 }
 
@@ -478,6 +530,7 @@ function remote() {
   const open = () => {
     conn = peer.connect(HASH[1]);
     conn.on('open', () => disk.classList.add('on'));
+    clearInterval(open.beat); open.beat = setInterval(() => { if (conn && conn.open) conn.send({ ping: 1 }); }, 1000);   // ここにいる、という便り
     conn.on('close', () => { disk.classList.remove('on'); setTimeout(open, 1500); });
     conn.on('data', d => {
       const me = d && d.me;
@@ -490,6 +543,7 @@ function remote() {
       disk.style.boxShadow = f.lost === true ? '0 0 30px rgba(120,120,130,.25)' : a > 0.02 ? `0 0 ${20 + 60 * a}px rgba(80,150,255,${0.15 + 0.45 * a})` : 'none';
       if (f.bound === true) disk.style.boxShadow = '0 0 90px rgba(90,170,255,.75)';
       if (f.bound === true && !was) { try { navigator.vibrate && navigator.vibrate([60, 40, 160]); } catch (er) {} }
+      if (f.miss === true && !f.bound) { try { navigator.vibrate && navigator.vibrate(18); } catch (er) {} }   // 相手とすれ違ったときは、かすかに
       was = f.bound === true;
     });
   };
