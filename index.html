@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>運命との遭遇</title>
+<style>
+:root{color-scheme:dark;--bg:#08070a;--ink:#ece6f2;--dim:#a79db5}
+html,body{height:100%;margin:0}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.6 "Noto Sans JP",system-ui,sans-serif;overflow:hidden}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
+header{position:fixed;left:max(20px,env(safe-area-inset-left,0px));top:18px;max-width:min(28em,calc(100% - 40px));pointer-events:none;text-shadow:0 0 14px #000,0 0 4px #000}
+h1{font:500 clamp(32px,6vw,48px)/1.05 "Shippori Mincho",serif;margin:0 0 10px;letter-spacing:.06em}
+header p{margin:0 0 6px;color:var(--dim)}
+footer{position:fixed;right:max(16px,env(safe-area-inset-right,0px));bottom:max(16px,env(safe-area-inset-bottom,0px));display:flex;pointer-events:none}
+#st{color:var(--dim);text-shadow:0 0 12px #000,0 0 4px #000;transition:color .6s}
+#st.on{color:#a8d8ff}
+footer span:last-child{display:flex;gap:10px}
+button{pointer-events:auto;font:inherit;color:var(--ink);background:#ffffff08;border:1px solid #ffffff1f;border-radius:50%;width:44px;height:44px;padding:0;cursor:pointer;display:inline-grid;place-items:center;opacity:.55;transition:opacity .3s}
+button:hover,button:focus-visible{opacity:1}
+button[hidden]{display:none}
+button svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+#go svg{fill:currentColor;stroke:none}
+button:hover{background:#ffffff1a}
+button:focus-visible{outline:2px solid #9be7ff;outline-offset:2px}
+</style>
+<canvas id="cv" aria-label="漆黒の球のまわりを、螺鈿のように光る無数の線が横に回る。そのうち一本は見る人の線で、一本はそれを探している線。"></canvas>
+<footer>
+<span id="st" hidden></span>
+<span><button id="go" type="button" aria-label="動かす" hidden><svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg></button><button id="rc" type="button" aria-label="携帯で操作する"><svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.2"/><circle cx="12" cy="18" r="0.9"/></svg></button><button id="re" type="button" aria-label="はじめから"><svg viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.05-4.95"/><path d="M19 4.5V8h-3.5"/></svg></button></span>
+</footer>
+<style>
+#qrp{position:fixed;right:max(16px,env(safe-area-inset-right,0px));bottom:72px;background:#151116ee;border:1px solid #ffffff26;border-radius:16px;padding:14px;display:grid;gap:10px;justify-items:center}
+#rst{width:8px;height:8px;border-radius:50%;background:#ffffff30}
+#rst.on{background:#9ce8ec;box-shadow:0 0 10px #9ce8ec}
+#qrp[hidden]{display:none}
+#qr{background:#fff;padding:10px;border-radius:8px;line-height:0}
+#qr img,#qr canvas{width:180px;height:180px}
+#qrp p{margin:0;color:var(--dim);font-size:14px}
+#qrp code{font-size:13px;color:var(--ink);overflow-wrap:anywhere}
+body.remote canvas,body.remote header,body.remote footer,body.remote #qrp{display:none}
+#pad{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:max(20px,env(safe-area-inset-top,0px)) 20px max(20px,env(safe-area-inset-bottom,0px));touch-action:none;user-select:none;-webkit-user-select:none}
+#pad[hidden]{display:none}
+#pre{position:absolute;bottom:max(20px,env(safe-area-inset-bottom,0px))}
+#disk.on{opacity:1}
+#pst.on{color:#a8d8ff}
+#disk{position:relative;opacity:.45;transition:opacity .6s,box-shadow .3s;width:min(78vw,56vh);aspect-ratio:1;border-radius:50%;border:2px solid transparent;background:radial-gradient(circle at 34% 30%,#2a2024,#0e0a0c 62%,#050405) padding-box,conic-gradient(#e2e8f4,#ffbad6,#ccb8ff,#9ce8ec,#54b6cc,#f6dea8,#e2e8f4) border-box;transition:box-shadow .3s}
+#dot{position:absolute;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;background:radial-gradient(circle,#fff,#cfe6ff 45%,#9ce8ec00 70%);opacity:0;left:50%;top:50%}
+</style>
+<div id="qrp" hidden><div id="qr"></div><span id="rst"></span></div>
+<section id="pad" hidden>
+<span id="pst" hidden></span>
+<div id="disk"><div id="dot"></div></div>
+<button id="pre" type="button" aria-label="はじめから"><svg viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.05-4.95"/><path d="M19 4.5V8h-3.5"/></svg></button>
+</section>
+<script>
+{
+const cv = document.getElementById('cv'), cx = cv.getContext('2d');
+const st = document.getElementById('st'), go = document.getElementById('go'), re = document.getElementById('re');
+const TAU = Math.PI * 2, R = 12, PH = 45, ERRH = 30, VF = 0.35, LAT = 1.1, HL = 96, LIMIT = 60 * 180;   // 出会える時間は約3分
+// 螺鈿：線はみな同じ貝でできていて、光の当たる角度で色が移ろう（銀白 → 桃 → 薄紫 → 水色 → 青緑 → 淡い金 → 銀白）
+const pal = [[226, 232, 244], [255, 186, 214], [204, 184, 255], [156, 232, 236], [84, 182, 204], [246, 222, 168], [226, 232, 244]];
+const LX = -0.48, LY = 0.6, LZ = 0.64, HN = Math.hypot(LX, LY, LZ + 1), HX = LX / HN, HY = LY / HN, HZ = (LZ + 1) / HN;
+const SEEK = [-0.03, -0.02, -0.01, 0, 0.01, 0.02, 0.03], MATE = [-0.006, -0.003, 0, 0.003, 0.006], SHY = [-0.03, 0, 0.03];
+let W = 0, H = 0, D = 1, CX = 0, CY = 0, RS = 1, A = [], op = null, sk = null, ties = [], sparks = [], glows = [], memo = [];
+let frame = 0, t0 = 0, bound = false, lost = false, ptr = null, running = true, msgUntil = 0, V = 0, aura = 0;   // V：見ている経度（あなたの線を追いかけて球が回る）
+const IMG = new Float32Array(PH * 2);
+const wrap = d => d - TAU * Math.round(d / TAU);
+
+// 球の上の位置（経度 L・緯度 P）を画面へ。z > 0 が手前側
+const proj = (L, P) => [CX + RS * Math.cos(P) * Math.sin(L - V), CY - RS * Math.sin(P), Math.cos(P) * Math.cos(L - V)];
+// 二点のずれを、球面上の接平面でのピクセルで
+const off = (L1, P1, L2, P2) => [wrap(L2 - L1) * RS * Math.cos((P1 + P2) / 2), (P2 - P1) * RS];
+
+// 球の上のその場所が、いまどんな色に光るか（どの線でも同じ）。光源に向いた面ほど明るく、照り返しは白く輝く
+const nacre = (L, P, a) => {
+  const c = Math.cos(P), nx = c * Math.sin(L - V), ny = Math.sin(P), nz = c * Math.cos(L - V);
+  const d = nx * HX + ny * HY + nz * HZ, f = Math.max(0, d);
+  let u = ((d * 2.4 + P * 0.8 + frame * 0.0015) % 1 + 1) % 1 * (pal.length - 1);
+  const i = Math.min(pal.length - 2, Math.floor(u)), t = u - i, p = pal[i], q = pal[i + 1];
+  const br = 0.45 + 0.55 * f, sp = Math.pow(f, 24) * 0.9;
+  const ch = k => Math.min(255, (p[k] + (q[k] - p[k]) * t) * br + 255 * sp) | 0;
+  return `rgba(${ch(0)},${ch(1)},${ch(2)},${a})`;
+};
+
+function size() {
+  D = Math.min(window.devicePixelRatio || 1, 2); W = window.innerWidth; H = window.innerHeight;
+  cv.width = Math.round(W * D); cv.height = Math.round(H * D);
+  cx.setTransform(D, 0, 0, D, 0, 0); cx.lineCap = 'butt'; cx.lineJoin = 'round';
+  CX = W / 2; CY = H / 2; RS = Math.min(W * 0.44, H * 0.42);   // 文字がないので、球は画面のまん中に
+}
+
+const n = () => (Math.random() - 0.5) * 0.3;
+function mk(L, P) {
+  const dir = Math.random() < 0.5 ? 0 : Math.PI, a = dir + n(), s = 1.9 + Math.random() * 1.2;
+  const vx = Math.cos(a) * s, vy = Math.sin(a) * s * VF;
+  return { L, P, pL: L, pP: P, h: new Float32Array(HL * 2), hi: 0, hn: 0, a, dir, dev: a - dir, s, vx, vy, v1x: vx, v1y: vy, v2x: vx, v2y: vy, k: Math.random() * TAU,
+    f1: 0.006 + Math.random() * 0.01, f2: 0.017 + Math.random() * 0.02, mate: null, tie: null, align: 0, hit: 0, plan: 0, err: 1,
+    // 世界モデル：他の線の「いまの速度・ひとつ前の速度」から次の速度を予測する。最初は「まっすぐ進むだろう」という素朴な見立て
+    M: [1 + n(), n(), n(), n(), n(), 1 + n(), n(), n()] };
+}
+
+// 世界モデルで、線 o のこの先 h 歩を想像する（IMG に経度・緯度を書く）
+function imagine(M, o, h) {
+  let L = o.L, P = o.P, vx = o.vx, vy = o.vy, ux = o.v1x, uy = o.v1y;
+  for (let i = 0; i < h; i++) {
+    let wx = M[0] * vx + M[1] * vy + M[2] * ux + M[3] * uy, wy = M[4] * vx + M[5] * vy + M[6] * ux + M[7] * uy;
+    const sp = Math.hypot(wx, wy); if (sp > 5) { wx *= 5 / sp; wy *= 5 / sp; }
+    ux = vx; uy = vy; vx = wx; vy = wy;
+    L += vx / (RS * Math.max(0.2, Math.cos(P))); P = Math.max(-1.4, Math.min(1.4, P + vy / RS));
+    IMG[2 * i] = L; IMG[2 * i + 1] = P;
+  }
+}
+
+// 見たものから学ぶ（正規化LMS）：ほかの線をひとつ眺め、予測と実際のずれで世界モデルを直す
+function learn(g) {
+  const o = A[Math.random() * A.length | 0]; if (o === g || o.tie) return;
+  const M = g.M, x0 = o.v1x, x1 = o.v1y, x2 = o.v2x, x3 = o.v2y;
+  const e0 = o.vx - (M[0] * x0 + M[1] * x1 + M[2] * x2 + M[3] * x3), e1 = o.vy - (M[4] * x0 + M[5] * x1 + M[6] * x2 + M[7] * x3);
+  const r = 0.05 / (x0 * x0 + x1 * x1 + x2 * x2 + x3 * x3 + 0.1);
+  M[0] += r * e0 * x0; M[1] += r * e0 * x1; M[2] += r * e0 * x2; M[3] += r * e0 * x3;
+  M[4] += r * e1 * x0; M[5] += r * e1 * x1; M[6] += r * e1 * x2; M[7] += r * e1 * x3;
+}
+
+// 想像の中で舵の切り方をいくつか試し、目当ての線に最も近づける（near）／最も離れられる（!near）ものを選ぶ
+function plan(g, o, cands, h, near) {
+  imagine(g.M, o, h);
+  let best = 0, bs = near ? 1e9 : -1;
+  for (const c of cands) {
+    let a = g.a, L = g.L, P = g.P, m = 1e9;
+    for (let i = 0; i < h; i++) {
+      if (i < 15) a += c;
+      L += Math.cos(a) * g.s / (RS * Math.max(0.2, Math.cos(P))); P += Math.sin(a) * g.s * VF / RS;
+      const [dx, dy] = off(L, P, IMG[2 * i], IMG[2 * i + 1]), d = Math.hypot(dx, dy) + (near ? i * 0.15 : 0);
+      if (d < m) m = d;
+    }
+    if (near ? m < bs : m > bs) { bs = m; best = c; }
+  }
+  return [best, bs];
+}
+
+function reset() {
+  size(); V = 0;
+  const cnt = Math.round(Math.min(130, Math.max(60, RS * RS / 900)));
+  A = []; for (let i = 0; i < cnt; i++) A.push(mk(Math.random() * TAU, (Math.random() * 2 - 1) * LAT));
+  op = A[0]; op.L = op.pL = 0; op.P = op.pP = 0;
+  sk = A[1]; sk.L = sk.pL = Math.PI * (0.7 + 0.6 * Math.random()); sk.P = sk.pP = (Math.random() - 0.5) * 0.8;
+  // 背景にも、互いを探し合う線の組が二つある（球の反対側から出発）
+  for (let j = 0; j < 2; j++) {
+    const a = A[2 + 2 * j], b = A[3 + 2 * j]; a.mate = b; b.mate = a; b.L = b.pL = a.L + Math.PI;
+  }
+  ties = []; sparks = []; glows = []; memo = []; bound = false; lost = false; aura = 0; frame = 0; t0 = performance.now(); msgUntil = 0;
+  st.textContent = 'ぶつかっても、運命でなければ結ばれない。'; st.classList.remove('on');
+}
+
+// 接平面でのずれ (dx, dy) の方へ向きを変える。縦にはゆっくりしか進めないので、その分を見込む
+const turnTo = (g, dx, dy, r) => {
+  let d = Math.atan2(g === op ? dy : dy / VF, dx) - g.a; d = Math.atan2(Math.sin(d), Math.cos(d));
+  g.a += Math.max(-r, Math.min(r, d));
+};
+
+function tie(a, b, mine) {
+  a.tie = b; b.tie = a; ties.push([a, b]);
+  // 青い光は球の上の場所に灯り、球が回ればいっしょに回る
+  glows.push({ L: a.L + wrap(b.L - a.L) / 2, P: (a.P + b.P) / 2, t: frame, big: mine });
+  if (mine) {
+    bound = true;
+    st.textContent = `結ばれた。${Math.round((performance.now() - t0) / 1000)}秒かかった。`; st.classList.add('on');
+  }
+}
+
+function step() {
+  frame++;
+  const now = performance.now();
+  if (ptr && now - ptr.t > 4000) ptr = null;
+  for (const g of A) learn(g);
+  for (let idx = 0; idx < A.length; idx++) {
+    const g = A[idx];
+    g.pL = g.L; g.pP = g.P; g.v2x = g.v1x; g.v2y = g.v1y; g.v1x = g.vx; g.v1y = g.vy;
+    if (g.tie && g !== op && (g.tie === op || idx > A.indexOf(g.tie))) {
+      // 結ばれた線は、相手に寄り添って撚り合わさる
+      const l = g.tie, o = 5 * Math.sin(frame * 0.06 + g.k) / RS;
+      g.L += wrap(l.L - Math.cos(l.a) * 4 / RS - g.L) * 0.25; g.P += (l.P + o - g.P) * 0.25;
+      g.a = l.a; g.vx = l.vx; g.vy = l.vy; continue;
+    }
+    let s = g.s;
+    if (g === op && ptr) {
+      const [dx, dy] = off(g.L, g.P, ptr.L === null ? g.L + ptr.side * 0.9 : ptr.L, ptr.P);
+      turnTo(g, dx, dy, 0.12);
+      s = Math.min(4.6, Math.hypot(dx, dy) / 5 + 0.8);
+      g.dir = Math.cos(g.a) >= 0 ? 0 : Math.PI; g.dev = Math.atan2(Math.sin(g.a - g.dir), Math.cos(g.a - g.dir));
+    } else {
+      // 球のまわりを回る：東回り・西回りの向きから、少しだけ上下にゆらぐ
+      g.dev += (Math.sin(frame * g.f1 + g.k) * 0.03 + Math.sin(frame * g.f2 + g.k * 2) * 0.02) * 0.6 - g.dev * 0.02;
+      if (g === sk && !bound && !lost) {
+        if ((frame + idx) % 6 === 0) g.plan = plan(g, op, SEEK, PH, true)[0];   // あなたの先を想像して向かう
+        g.dev += g.plan;
+      } else if (g.mate && !g.tie) {
+        if ((frame + idx) % 12 === 0) g.plan = plan(g, g.mate, MATE, PH, true)[0];
+        g.dev += g.plan;
+      } else {
+        if ((frame + idx) % 10 === 0) {
+          // ほかの線も、近くの線の先を想像して、ぶつかりそうなら少しよける
+          let o = null, dm = 4900;
+          for (const q of A) { if (q === g) continue; const [dx, dy] = off(g.L, g.P, q.L, q.P), d = dx * dx + dy * dy; if (d < dm) { dm = d; o = q; } }
+          g.plan = 0;
+          if (o) { const [c, m] = plan(g, o, SHY, 25, false); if (m < 40) g.plan = c; }
+        }
+        if ((frame + idx) % 10 < 9) g.dev += g.plan * 0.5;
+      }
+      if (Math.abs(g.P) > LAT) g.dev += (g.dir ? 1 : -1) * Math.sign(g.P) * 0.05;
+      g.dev = Math.max(-0.6, Math.min(0.6, g.dev)); g.a = g.dir + g.dev;
+    }
+    if (g === op && Math.abs(g.P) > LAT) turnTo(g, 0, -g.P, 0.05);
+    g.vx = Math.cos(g.a) * s; g.vy = Math.sin(g.a) * s * (g === op ? 1 : VF);   // あなたの線だけは自由に動ける
+    g.L = wrap(g.L + g.vx / (RS * Math.max(0.2, Math.cos(g.P)))); g.P = Math.max(-1.35, Math.min(1.35, g.P + g.vy / RS));
+  }
+  if (frame % 2 === 0) for (const g of A) { g.h[2 * g.hi] = g.L; g.h[2 * g.hi + 1] = g.P; g.hi = (g.hi + 1) % HL; if (g.hn < HL) g.hn++; }
+  // あなたの線が球の縁へ回り込みそうになったら、視点が追いかける
+  const dv = wrap(op.L - V); if (Math.abs(dv) > 0.45) V = wrap(V + (dv - Math.sign(dv) * 0.45) * 0.2);
+  if (!bound) {
+    // 探している線の世界モデルは、あなたをどれだけ捉えているか（30歩先の予測のずれ）
+    imagine(sk.M, op, ERRH); memo.push([frame + ERRH, IMG[2 * ERRH - 2], IMG[2 * ERRH - 1], ERRH * Math.max(1.5, Math.hypot(op.vx, op.vy))]);
+    while (memo.length && memo[0][0] <= frame) {
+      const q = memo.shift(), [dx, dy] = off(op.L, op.P, q[1], q[2]);
+      sk.err = sk.err * 0.95 + 0.05 * Math.hypot(dx, dy) / q[3];
+    }
+    // あなたの線は、探している線と出会うはずの場所へ向かっていたか（約1秒の平均）
+    const [ex, ey] = off(op.L, op.P, sk.L, sk.P), v = Math.hypot(op.vx, op.vy) || 1;
+    const tt = Math.min(PH, Math.hypot(ex, ey) / (v + Math.hypot(sk.vx, sk.vy) + 0.1));
+    const [dx, dy] = off(op.L, op.P, sk.L + sk.vx * tt / (RS * Math.cos(sk.P)), sk.P + sk.vy * tt / RS), d = Math.hypot(dx, dy) || 1;
+    const c = ptr ? (op.vx * dx + op.vy * dy) / (d * v) : 0;
+    op.align = op.align * 0.97 + c * 0.03;
+  }
+  // ぶつかったとき：互いを読み合えていれば結ばれ、そうでなければすれ違う
+  for (let i = 0; i < A.length; i++) {
+    const a = A[i];
+    for (let j = i + 1; j < A.length; j++) {
+      const b = A[j];
+      if (Math.abs(a.P - b.P) * RS > R) continue;
+      const [dx, dy] = off(a.L, a.P, b.L, b.P);
+      if (dx * dx + dy * dy > R * R) continue;
+      if (a.tie || b.tie) continue;
+      const pair = (a === op && b === sk) || (a === sk && b === op);
+      if (pair && !lost && op.align > 0.75 && sk.err < 0.35) { tie(op, sk, true); continue; }
+      if (a.mate === b) { tie(a, b, false); continue; }
+      if (frame - a.hit > 30 && frame - b.hit > 30) {
+        a.hit = b.hit = frame;
+        sparks.push({ L: a.L, P: a.P, t: frame });
+        if (pair && !bound && !lost) { st.textContent = 'いま、何かとすれ違った。'; msgUntil = now + 3500; }
+      }
+    }
+  }
+  if (msgUntil && now > msgUntil && !bound && !lost) { st.textContent = 'ぶつかっても、運命でなければ結ばれない。'; msgUntil = 0; }
+  // 一期一会：時間内に結ばれなければ、探していた線はあなたを追うのをやめる
+  if (!bound && !lost && frame > LIMIT) { lost = true; st.textContent = '縁は、ほどけた。'; msgUntil = 0; }
+  // 読まれている気配：探している線の世界モデルがあなたを捉え、しかも近づいているほど強い
+  let want = 0;
+  if (!bound && !lost) {
+    const [ex, ey] = off(op.L, op.P, sk.L, sk.P);
+    want = Math.max(0, Math.min(1, (0.7 - sk.err) / 0.4)) * Math.max(0, 1 - Math.hypot(ex, ey) / (1.6 * RS));
+  }
+  aura += (want - aura) * 0.02;
+}
+
+// 線の跡を、残しておいた道のりから毎回描き直す（球が回っても跡がついてくる）。古いところほど細く淡い
+function trails(back) {
+  const C = 6;
+  for (const g of A) {
+    const n = g.hn; if (n < 2) continue;
+    for (let c = 0; c < C; c++) {
+      const s0 = Math.floor(c * (n - 1) / C), s1 = Math.floor((c + 1) * (n - 1) / C);
+      const m = (g.hi - n + ((s0 + s1) >> 1) + HL) % HL, mL = g.h[2 * m], mP = g.h[2 * m + 1];
+      const age = (c + 1) / C;
+      cx.beginPath();
+      let pen = false, px = 0, any = false;
+      for (let i = s0; i <= s1; i++) {
+        const k = (g.hi - n + i + HL) % HL, [x, y, z] = proj(g.h[2 * k], g.h[2 * k + 1]);
+        const ok = back ? z < -0.02 : z > 0.02;
+        if (ok && pen && Math.abs(x - px) < 60) { cx.lineTo(x, y); any = true; } else if (ok) { cx.moveTo(x, y); pen = true; } else pen = false;
+        px = x;
+      }
+      if (!any) continue;
+      if (back) { cx.strokeStyle = nacre(mL, mP, 0.16 * age); cx.lineWidth = 1; cx.stroke(); continue; }
+      cx.strokeStyle = nacre(mL, mP, 0.18 * age); cx.lineWidth = 1 + 3 * age; cx.stroke();    // 貝の身の淡い光
+      cx.strokeStyle = nacre(mL, mP, 0.25 + 0.7 * age); cx.lineWidth = 0.6 + 0.8 * age; cx.stroke();   // 切り口の鋭い光
+    }
+  }
+}
+
+function paint(heads) {
+  if (!heads) return;
+  cx.clearRect(0, 0, W, H);
+  cx.globalCompositeOperation = 'lighter';
+  trails(true);   // 裏側を回る線は、半ば透けた球ごしにかすかに
+  cx.globalCompositeOperation = 'source-over';
+  // 漆の球：深い黒に、左上からの照りと、縁のかすかな光
+  const sp = cx.createRadialGradient(CX - RS * 0.3, CY - RS * 0.35, RS * 0.05, CX, CY, RS);
+  sp.addColorStop(0, 'rgba(30,22,24,0.86)'); sp.addColorStop(0.65, 'rgba(14,10,12,0.78)'); sp.addColorStop(1, 'rgba(5,4,5,0.66)');
+  cx.fillStyle = sp; cx.beginPath(); cx.arc(CX, CY, RS, 0, TAU); cx.fill();
+  cx.globalCompositeOperation = 'lighter';
+  const hl = cx.createRadialGradient(CX - RS * 0.42, CY - RS * 0.48, 0, CX - RS * 0.42, CY - RS * 0.48, RS * 0.42);
+  hl.addColorStop(0, 'rgba(255,245,235,0.10)'); hl.addColorStop(1, 'rgba(255,245,235,0)');
+  cx.fillStyle = hl; cx.beginPath(); cx.arc(CX, CY, RS, 0, TAU); cx.fill();
+  // 読まれている気配：球の内側がかすかに息づく（誰に読まれているかは分からない）
+  if (aura > 0.02) {
+    const b = aura * (0.65 + 0.35 * Math.sin(frame * (0.05 + 0.07 * aura)));
+    const au = cx.createRadialGradient(CX, CY, RS * 0.2, CX, CY, RS * 1.04);
+    au.addColorStop(0, 'rgba(60,120,255,0)'); au.addColorStop(0.8, `rgba(70,140,255,${0.10 * b})`); au.addColorStop(1, `rgba(140,200,255,${0.22 * b})`);
+    cx.fillStyle = au; cx.beginPath(); cx.arc(CX, CY, RS * 1.04, 0, TAU); cx.fill();
+  }
+  // 縁がほどけたあとは、球の縁が灰色に沈む
+  cx.strokeStyle = lost ? 'rgba(140,140,150,0.35)' : `rgba(170,200,255,${0.1 + 0.25 * aura})`; cx.lineWidth = lost ? 2 : 1; cx.beginPath(); cx.arc(CX, CY, RS, 0, TAU); cx.stroke();
+  trails(false);
+  // 結ばれた瞬間の青い光と、その名残
+  glows = glows.filter(g => frame - g.t < 600);
+  for (const g of glows) {
+    const [x, y, z] = proj(g.L, g.P); if (z < 0.02) continue;
+    const age = frame - g.t, life = g.big ? 150 : 90, u = Math.min(1, age / life), al = (1 - u) * (1 - u);
+    const r = (g.big ? 40 : 20) + u * (g.big ? 260 : 110), rest = 0.25 * (1 - age / 600) * Math.sqrt(z);
+    const gr = cx.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, `rgba(170,220,255,${0.9 * al + rest})`); gr.addColorStop(0.3, `rgba(60,140,255,${0.55 * al + rest * 0.6})`); gr.addColorStop(1, 'rgba(20,50,255,0)');
+    cx.fillStyle = gr; cx.beginPath(); cx.arc(x, y, r, 0, TAU); cx.fill();
+    if (al > 0.01) { cx.strokeStyle = `rgba(140,205,255,${0.8 * al})`; cx.lineWidth = 1.5; cx.beginPath(); cx.arc(x, y, r * 0.8, 0, TAU); cx.stroke(); }
+  }
+  for (const [a, b] of ties) {
+    const [ax, ay, az] = proj(a.L, a.P), [bx, by, bz] = proj(b.L, b.P);
+    if (az < 0.02 || bz < 0.02) continue;
+    cx.strokeStyle = 'rgba(70,150,255,0.3)'; cx.lineWidth = 5;
+    cx.beginPath(); cx.moveTo(ax, ay); cx.lineTo(bx, by); cx.stroke();
+    cx.strokeStyle = 'rgba(205,232,255,0.95)'; cx.lineWidth = 1.4;
+    cx.beginPath(); cx.moveTo(ax, ay); cx.lineTo(bx, by); cx.stroke();
+  }
+  for (const g of A) {
+    const [x, y, z] = proj(g.L, g.P); if (z < 0.02) continue;
+    cx.fillStyle = nacre(g.L, g.P, 0.95 * Math.pow(z, 0.5));
+    cx.beginPath(); cx.arc(x, y, 1.7, 0, TAU); cx.fill();
+  }
+  sparks = sparks.filter(s => frame - s.t < 24);
+  for (const s of sparks) {
+    const [x, y, z] = proj(s.L, s.P); if (z < 0.02) continue;
+    const u = (frame - s.t) / 24;
+    cx.strokeStyle = `rgba(255,255,255,${0.7 * (1 - u)})`; cx.lineWidth = 1;
+    cx.beginPath(); cx.arc(x, y, 3 + u * 10, 0, TAU); cx.stroke();
+  }
+  cx.globalCompositeOperation = 'source-over';
+}
+
+function loop() {
+  if (!running) return;
+  step(); paint(true);
+  requestAnimationFrame(loop);
+}
+
+// 画面上の指の位置を、いま見えている側の経度・緯度に直す
+const at = e => { const r = cv.getBoundingClientRect(); aim(e.clientX - r.left, e.clientY - r.top); };
+const aim = (x, y) => {
+  const sy = Math.max(-0.98, Math.min(0.98, (CY - y) / RS)), P = Math.asin(sy);
+  const sx = (x - CX) / (RS * Math.cos(P));
+  // 球の縁から外側を指すと、あなたの線はそのまま裏側へ回り込む（一周できる）
+  ptr = { L: Math.abs(sx) > 0.92 ? null : V + Math.asin(sx), side: Math.sign(sx), P, t: performance.now() };
+};
+cv.addEventListener('pointermove', at);
+cv.addEventListener('pointerdown', at);
+cv.addEventListener('pointerleave', () => { ptr = null; });
+re.addEventListener('click', () => { reset(); if (!running) still(); });
+go.addEventListener('click', () => { running = true; go.hidden = true; requestAnimationFrame(loop); });
+window.addEventListener('resize', () => { size(); if (!running) paint(true); });
+
+function still() { for (let i = 0; i < 600; i++) { step(); paint(false); } paint(true); }
+
+const HASH = location.hash.match(/^#r=([A-Za-z0-9_-]{6,64})$/), REMOTE = !!HASH;
+const pad = document.getElementById('pad'), disk = document.getElementById('disk'), dot = document.getElementById('dot');
+const pre = document.getElementById('pre');
+const qrp = document.getElementById('qrp'), qr = document.getElementById('qr'), rst = document.getElementById('rst'), rc = document.getElementById('rc');
+let link = '';
+
+if (REMOTE) {
+  running = false; document.body.classList.add('remote'); pad.hidden = false;
+} else {
+  reset();
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    running = false; go.hidden = false; still();
+  } else {
+    requestAnimationFrame(loop);
+  }
+}
+
+const num = v => typeof v === 'number' && isFinite(v) ? Math.max(-1.6, Math.min(1.6, v)) : null;
+const load = (src, ok, ng) => { const sc = document.createElement('script'); sc.src = src; sc.onload = ok; sc.onerror = ng; document.head.appendChild(sc); };
+
+// 携帯で読み取る印（この作品の URL に、つなぐ相手の番号をつけたもの）
+function drawQR() {
+  if (!link || qr.childElementCount) return;
+  const draw = () => { try { new window.QRCode(qr, { text: link, width: 200, height: 200, correctLevel: window.QRCode.CorrectLevel.M }); } catch (e) {} };
+  if (window.QRCode) draw(); else load('https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js', draw, () => {});
+}
+rc.addEventListener('click', () => { qrp.hidden = !qrp.hidden; if (!qrp.hidden) drawQR(); });
+
+// 大きな画面の側：携帯から届く指の位置で、あなたの線を動かす
+function display() {
+  const peer = new window.Peer(), conns = new Set();
+  peer.on('open', id => { link = location.origin + location.pathname + '#r=' + id; if (!qrp.hidden) drawQR(); });
+  peer.on('connection', conn => {
+    conn.on('open', () => { conns.add(conn); rst.classList.add('on'); });
+    conn.on('data', d => {
+      if (!d || typeof d !== 'object') return;
+      if (d.reset === true) { reset(); if (!running) still(); return; }
+      const s = d.steer; if (!s || typeof s !== 'object') return;
+      const x = num(s.x), y = num(s.y); if (x === null || y === null) return;
+      if (s.on === true) { aim(CX + x * RS, CY - y * RS); ptr.remote = conn.peer; } else if (ptr && ptr.remote === conn.peer) ptr = null;
+    });
+    conn.on('close', () => { conns.delete(conn); rst.classList.toggle('on', conns.size > 0); });
+  });
+  peer.on('disconnected', () => { try { peer.reconnect(); } catch (e) {} });
+  setInterval(() => {
+    const f = { fate: { aura: Math.round(aura * 100) / 100, bound, lost } };
+    for (const c of conns) { try { c.send(f); } catch (e) {} }
+  }, 250);
+}
+
+// 携帯の側：円をなぞった位置を送り、大きな画面の様子を受け取る
+function remote() {
+  const peer = new window.Peer();
+  let conn = null, touching = false, x = 0, y = 0, was = false, last = 0;
+  const send = force => {
+    const now = Date.now(); if (!force && now - last < 30) return; last = now;
+    if (conn && conn.open) conn.send({ steer: { x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000, on: touching } });
+  };
+  const open = () => {
+    conn = peer.connect(HASH[1]);
+    conn.on('open', () => disk.classList.add('on'));
+    conn.on('close', () => { disk.classList.remove('on'); setTimeout(open, 1500); });
+    conn.on('data', d => {
+      const f = d && d.fate; if (!f || typeof f !== 'object') return;
+      const a = num(f.aura) || 0;
+      disk.style.boxShadow = f.lost === true ? '0 0 30px rgba(120,120,130,.25)' : a > 0.02 ? `0 0 ${20 + 60 * a}px rgba(80,150,255,${0.15 + 0.45 * a})` : 'none';
+      if (f.bound === true) disk.style.boxShadow = '0 0 90px rgba(90,170,255,.75)';
+      if (f.bound === true && !was) { try { navigator.vibrate && navigator.vibrate([60, 40, 160]); } catch (er) {} }
+      was = f.bound === true;
+    });
+  };
+  peer.on('open', open);
+  peer.on('disconnected', () => { try { peer.reconnect(); } catch (e) {} });
+  const move = e => {
+    const r = disk.getBoundingClientRect(), R2 = r.width / 2;
+    x = (e.clientX - r.left - R2) / R2; y = (r.top + R2 - e.clientY) / R2;
+    dot.style.left = `${50 + 50 * Math.max(-1.25, Math.min(1.25, x))}%`; dot.style.top = `${50 - 50 * Math.max(-1.25, Math.min(1.25, y))}%`;
+    send(false);
+  };
+  pad.addEventListener('pointerdown', e => { if (pre.contains(e.target)) return; touching = true; dot.style.opacity = 1; try { pad.setPointerCapture(e.pointerId); } catch (er) {} move(e); });
+  pad.addEventListener('pointermove', e => { if (touching) move(e); });
+  const up = () => { if (!touching) return; touching = false; dot.style.opacity = 0; send(true); };
+  pad.addEventListener('pointerup', up); pad.addEventListener('pointercancel', up);
+  setInterval(() => { if (touching) send(true); }, 400);
+  pre.addEventListener('click', () => { if (conn && conn.open) conn.send({ reset: true }); });
+}
+
+// つなぐ仕組み（PeerJS）を読み込んでから始める。読み込めなくても、作品そのものは動く
+load('https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js', () => { try { if (REMOTE) remote(); else display(); } catch (e) {} }, () => {});
+}
+</script>
+</body></html>
