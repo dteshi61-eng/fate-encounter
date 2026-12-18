@@ -43,7 +43,8 @@ button:focus-visible{outline:2px solid #9be7ff;outline-offset:2px}
 body.remote canvas,body.remote header,body.remote footer,body.remote #qrp{display:none}
 #pad{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:max(20px,env(safe-area-inset-top,0px)) 20px max(20px,env(safe-area-inset-bottom,0px));touch-action:none;user-select:none;-webkit-user-select:none}
 #pad[hidden]{display:none}
-#pre{position:absolute;bottom:max(20px,env(safe-area-inset-bottom,0px))}
+#pbar{position:absolute;bottom:max(20px,env(safe-area-inset-bottom,0px));display:flex;gap:16px}
+#tilt[aria-pressed=true]{opacity:1;border-color:#9ce8ec;color:#9ce8ec;box-shadow:0 0 12px #9ce8ec55}
 #disk.on{opacity:1}
 #pst.on{color:#a8d8ff}
 #disk{position:relative;opacity:.45;transition:opacity .6s,box-shadow .3s;width:min(78vw,56vh);aspect-ratio:1;border-radius:50%;border:2px solid transparent;background:radial-gradient(circle at 34% 30%,#2a2024,#0e0a0c 62%,#050405) padding-box,conic-gradient(#e2e8f4,#ffbad6,#ccb8ff,#9ce8ec,#54b6cc,#f6dea8,#e2e8f4) border-box;transition:box-shadow .3s}
@@ -53,7 +54,7 @@ body.remote canvas,body.remote header,body.remote footer,body.remote #qrp{displa
 <section id="pad" hidden>
 <span id="pst" hidden></span>
 <div id="disk"><div id="dot"></div></div>
-<button id="pre" type="button" aria-label="はじめから"><svg viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.05-4.95"/><path d="M19 4.5V8h-3.5"/></svg></button>
+<div id="pbar"><button id="tilt" type="button" aria-label="傾きで操作する" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="8" y="3" width="9" height="17" rx="2" transform="rotate(-18 12.5 11.5)"/><path d="M3.5 15a9 9 0 0 0 4 5"/><path d="M20.5 9a9 9 0 0 0-4-5"/></svg></button><button id="pre" type="button" aria-label="はじめから"><svg viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.05-4.95"/><path d="M19 4.5V8h-3.5"/></svg></button></div>
 </section>
 <script>
 {
@@ -373,7 +374,7 @@ function still() { for (let i = 0; i < 600; i++) { step(); paint(false); } paint
 
 const HASH = location.hash.match(/^#r=([A-Za-z0-9_-]{6,64})$/), REMOTE = !!HASH;
 const pad = document.getElementById('pad'), disk = document.getElementById('disk'), dot = document.getElementById('dot');
-const pre = document.getElementById('pre');
+const pre = document.getElementById('pre'), tiltB = document.getElementById('tilt'), pbar = document.getElementById('pbar');
 const qrp = document.getElementById('qrp'), qr = document.getElementById('qr'), rst = document.getElementById('rst'), rc = document.getElementById('rc');
 let link = '';
 
@@ -450,12 +451,44 @@ function remote() {
     dot.style.left = `${50 + 50 * Math.max(-1.25, Math.min(1.25, x))}%`; dot.style.top = `${50 - 50 * Math.max(-1.25, Math.min(1.25, y))}%`;
     send(false);
   };
-  pad.addEventListener('pointerdown', e => { if (pre.contains(e.target)) return; touching = true; dot.style.opacity = 1; try { pad.setPointerCapture(e.pointerId); } catch (er) {} move(e); });
+  pad.addEventListener('pointerdown', e => { if (pbar.contains(e.target)) return; touching = true; dot.style.opacity = 1; try { pad.setPointerCapture(e.pointerId); } catch (er) {} move(e); });
   pad.addEventListener('pointermove', e => { if (touching) move(e); });
   const up = () => { if (!touching) return; touching = false; dot.style.opacity = 0; send(true); };
   pad.addEventListener('pointerup', up); pad.addEventListener('pointercancel', up);
   setInterval(() => { if (touching) send(true); }, 400);
   pre.addEventListener('click', () => { if (conn && conn.open) conn.send({ reset: true }); });
+
+  // 傾きで操作：押したときの持ち方をまっすぐとして、そこからの傾きで線を動かす（±30度で円の端、もっと倒すと回り込む）
+  let tilting = false, base = null, lock = null;
+  const orient = e => {
+    if (!tilting || touching || e.beta === null || e.gamma === null) return;
+    const ang = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+    let gx = e.gamma, gy = e.beta;
+    if (ang === 90) { gx = e.beta; gy = -e.gamma; } else if (ang === -90 || ang === 270) { gx = -e.beta; gy = e.gamma; }
+    if (!base) base = { gx, gy };
+    x = Math.max(-1.6, Math.min(1.6, (gx - base.gx) / 30)); y = Math.max(-1.6, Math.min(1.6, -(gy - base.gy) / 30));
+    dot.style.opacity = 1;
+    dot.style.left = `${50 + 50 * Math.max(-1.25, Math.min(1.25, x))}%`; dot.style.top = `${50 - 50 * Math.max(-1.25, Math.min(1.25, y))}%`;
+    if (conn && conn.open) { const now = Date.now(); if (now - last >= 30) { last = now; conn.send({ steer: { x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000, on: true } }); } }
+  };
+  const stopTilt = () => {
+    tilting = false; tiltB.setAttribute('aria-pressed', 'false'); dot.style.opacity = 0;
+    if (conn && conn.open) conn.send({ steer: { x, y, on: false } });
+    try { lock && lock.release(); } catch (e) {} lock = null;
+  };
+  tiltB.addEventListener('click', async () => {
+    if (tilting) return stopTilt();
+    try {
+      // iPhone は、ボタンを押したときに傾きの利用を許可してもらう必要がある
+      if (window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === 'function') {
+        if (await DeviceOrientationEvent.requestPermission() !== 'granted') return;
+      }
+    } catch (e) { return; }
+    tilting = true; base = null; tiltB.setAttribute('aria-pressed', 'true');
+    try { lock = navigator.wakeLock ? await navigator.wakeLock.request('screen') : null; } catch (e) { lock = null; }   // 操作中は画面を消さない
+  });
+  window.addEventListener('deviceorientation', orient);
+  setInterval(() => { if (tilting && !touching && conn && conn.open) conn.send({ steer: { x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000, on: true } }); }, 400);
 }
 
 // つなぐ仕組み（PeerJS）を読み込んでから始める。読み込めなくても、作品そのものは動く
