@@ -403,7 +403,7 @@ rc.addEventListener('click', () => { qrp.hidden = !qrp.hidden; if (!qrp.hidden) 
 // 大きな画面の側：携帯から届く指の位置で、あなたの線を動かす
 function display() {
   const peer = new window.Peer(), conns = new Set();
-  peer.on('open', id => { link = location.origin + location.pathname + '#r=' + id; if (!qrp.hidden) drawQR(); });
+  peer.on('open', id => { link = location.origin + location.pathname + location.search + '#r=' + id;   // ?v=… をつけて開いた場合も、携帯に同じ版を開かせる if (!qrp.hidden) drawQR(); });
   peer.on('connection', conn => {
     conn.on('open', () => { conns.add(conn); rst.classList.add('on'); });
     conn.on('data', d => {
