@@ -145,13 +145,15 @@ function plan(g, o, cands, h, near) {
 
 function reset() {
   size(); V = 0;
-  const cnt = Math.round(Math.min(130, Math.max(60, RS * RS / 900)));
+  const cnt = 2 * Math.round(Math.min(130, Math.max(60, RS * RS / 900)) / 2);   // すべての線に相手がいるので偶数本
   A = []; for (let i = 0; i < cnt; i++) A.push(mk(Math.random() * TAU, (Math.random() * 2 - 1) * LAT));
   op = A[0]; op.L = op.pL = 0; op.P = op.pP = 0;
   sk = A[1]; sk.L = sk.pL = Math.PI * (0.7 + 0.6 * Math.random()); sk.P = sk.pP = (Math.random() - 0.5) * 0.8;
-  // 背景にも、互いを探し合う線の組が二つある（球の反対側から出発）
-  for (let j = 0; j < 2; j++) {
-    const a = A[2 + 2 * j], b = A[3 + 2 * j]; a.mate = b; b.mate = a; b.L = b.pL = a.L + Math.PI;
+  // すべての線に、互いを探し合う相手がいる。組の決まり方も、どれくらい熱心に探すかも、組ごとにばらばら
+  const rest = A.slice(2).sort(() => Math.random() - 0.5);
+  for (let j = 0; j + 1 < rest.length; j += 2) {
+    const a = rest[j], b = rest[j + 1], e = 0.25 + Math.random() * 1.0;
+    a.mate = b; b.mate = a; a.eager = b.eager = e;
   }
   ties = []; sparks = []; glows = []; memo = []; bound = false; lost = false; aura = 0; frame = 0; t0 = performance.now(); msgUntil = 0;
   st.textContent = 'ぶつかっても、運命でなければ結ばれない。'; st.classList.remove('on');
@@ -200,7 +202,7 @@ function step() {
         if ((frame + idx) % 6 === 0) g.plan = plan(g, op, SEEK, PH, true)[0];   // あなたの先を想像して向かう
         g.dev += g.plan;
       } else if (g.mate && !g.tie) {
-        if ((frame + idx) % 12 === 0) g.plan = plan(g, g.mate, MATE, PH, true)[0];
+        if ((frame + idx) % 12 === 0) g.plan = plan(g, g.mate, MATE, PH, true)[0] * g.eager;
         g.dev += g.plan;
       } else {
         if ((frame + idx) % 10 === 0) {
