@@ -153,7 +153,8 @@ function plan(g, o, cands, h, near) {
 // ---- 人の線 ----
 // 人がひとり来るたびに、まだ誰とも結ばれていない線を一本、その人の体にする。
 // その線のもとの相手は、世界モデルでその人を探す線になる。ほかに相手のいない人がいれば、人どうしを運命の相手にする
-const waiting = h => !h.lost && !h.line.tie && h.line.mate && !h.line.mate.human && (h.conn || h.used && frame - h.ptrF < 600);
+// 大きな画面のマウスの人は、携帯の人の相手にはしない（ボタンを押そうとマウスを動かしただけで、相手にされてしまうため）
+const waiting = h => !!h.conn && !h.lost && !h.line.tie && h.line.mate && !h.line.mate.human;
 function attach(line, conn) {
   const h = { line, conn, ptr: null, ptrF: -1e9, join: frame, lost: false, read: 0, aura: 0, used: !!conn, miss: -1e9 };
   line.human = h; line.seek = false; humans.push(h);
@@ -296,8 +297,10 @@ function step() {
         const ha = a.human, hb = b.human;
         let ok;
         if (!ha && !hb) ok = true;
-        else if (ha && hb) ok = !ha.lost && !hb.lost && ha.read > 0.6 && hb.read > 0.6;
-        else { const h = ha || hb, ai = ha ? b : a; ok = !h.lost && h.read > 0.75 && ai.rerr < 0.35; }
+        // 人どうしは、二人とも相手を読んでいれば結ばれる。片方が15秒以上なにもしていなければ、動いている方の読みだけでよい
+        else if (ha && hb) { const idle = x => frame - x.ptrF > 900; ok = !ha.lost && !hb.lost && !(idle(ha) && idle(hb)) && (ha.read > 0.6 || idle(ha)) && (hb.read > 0.6 || idle(hb)); }
+        // 人と世界モデルの線は、その線が人を探して向かっている（いつもそうしている）うえで、人もその線を読んで向かっていれば結ばれる
+        else { const h = ha || hb, ai = ha ? b : a; ok = !h.lost && h.read > 0.85 && ai.seek; }
         if (ok) { tie(a, b); continue; }
       }
       if (frame - a.hit > 30 && frame - b.hit > 30) {
