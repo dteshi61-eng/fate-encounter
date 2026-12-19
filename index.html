@@ -284,7 +284,7 @@ function step() {
     if (frame - h.join > LIMIT && (h.conn || h.used)) { h.lost = true; if (m.seek) m.seek = false; }
   }
 
-  // ぶつかったとき：互いを読み合えていれば結ばれ、そうでなければすれ違う
+  // ぶつかったとき：運命の相手なら結ばれ、そうでなければすれ違う
   for (let i = 0; i < A.length; i++) {
     const a = A[i];
     for (let j = i + 1; j < A.length; j++) {
@@ -293,16 +293,8 @@ function step() {
       const [dx, dy] = off(a.L, a.P, b.L, b.P);
       if (dx * dx + dy * dy > R * R) continue;
       if (a.tie || b.tie) continue;
-      if (a.mate === b) {
-        const ha = a.human, hb = b.human;
-        let ok;
-        if (!ha && !hb) ok = true;
-        // 人どうしは、二人とも相手を読んでいれば結ばれる。片方が15秒以上なにもしていなければ、動いている方の読みだけでよい
-        else if (ha && hb) { const idle = x => frame - x.ptrF > 900; ok = !ha.lost && !hb.lost && !(idle(ha) && idle(hb)) && (ha.read > 0.6 || idle(ha)) && (hb.read > 0.6 || idle(hb)); }
-        // 人と世界モデルの線は、その線が人を探して向かっている（いつもそうしている）うえで、人もその線を読んで向かっていれば結ばれる
-        else { const h = ha || hb, ai = ha ? b : a; ok = !h.lost && h.read > 0.85 && ai.seek; }
-        if (ok) { tie(a, b); continue; }
-      }
+      // 運命の相手どうしなら、ぶつかれば結ばれる（時間切れの人だけは結ばれない）
+      if (a.mate === b && !(a.human && a.human.lost) && !(b.human && b.human.lost)) { tie(a, b); continue; }
       if (frame - a.hit > 30 && frame - b.hit > 30) {
         a.hit = b.hit = frame; sparks.push({ L: a.L, P: a.P, t: frame });
         if (a.mate === b) for (const h of [a.human, b.human]) if (h) h.miss = frame;
